@@ -103,22 +103,27 @@ mainSections = ["post"]
 [[menu.shwchurch]]
     name = "主日敬拜程序"
     url = "/categories/主日敬拜程序/"
-    # weight = 1
-
-[[menu.shwchurch]]
-    name = "讲道"
-    url = "/categories/讲道/"
-    # weight = 2
-
-[[menu.shwchurch]]
-    name = "诗班合辑"
-    url = "/2025/01/05/ji-du-jiao-bei-jing-shou-wang-jiao-hui-chang-shi-ban-shi-ge/"
-    # weight = 3
+    weight = 10
 
 [[menu.shwchurch]]
     name = "所有分类"
     url = "/categories/"
-    # weight = 3
+    weight = 20
+
+[[menu.shwchurch]]
+    name = "讲道"
+    url = "/categories/讲道/"
+    weight = 30
+
+[[menu.shwchurch]]
+    name = "诗班合辑"
+    url = "/2025/01/05/ji-du-jiao-bei-jing-shou-wang-jiao-hui-chang-shi-ban-shi-ge/"
+    weight = 40
+
+[[menu.shwchurch]]
+    name = "其他"
+    url = "https://t5.shwchurch.org/qi-ta/"
+    weight = 50
 
 [Taxonomies]
   category = "categories"

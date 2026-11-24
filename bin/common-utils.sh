@@ -871,12 +871,18 @@ export applyManualDistributionMapping
 commitEssential(){
 	local END=${1:-"$(date +'%Y')"}
 	local MONTH=${2:-"$(date +"%m")"}
+	local listing
 
 	echo "[$0] Start: ${END}/${MONTH}"
 	cd $publicFolderAbs
 	gitCommitByBulk "${END}/${MONTH}" $publicGitUsername
 	gitCommitByBulk "wp-content/uploads/${END}/${MONTH}" $publicGitUsername
 	gitCommitByBulk "index.html" $publicGitUsername "true"
+	for listing in wp-content/uploads/ftp/{ejournal,xinghua}/index.html; do
+		if [[ -f "$listing" && -n "$(git status --porcelain -- "$listing")" ]]; then
+			gitCommitByBulk "$listing" "$publicGitUsername"
+		fi
+	done
 	gitCommitByBulk "404.html" $publicGitUsername "true"
 	gitCommitByBulk "feed.xml" $publicGitUsername
 	gitCommitByBulk "js" $publicGitUsername

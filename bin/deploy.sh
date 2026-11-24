@@ -45,6 +45,11 @@ if [[ "$(shouldExecuteStep ${findAndReplace_base_step} hugoBuild)" = "true" ]];t
 	if [[ "$?" != "0" ]];then
 		echo "[WARN] Hugo Build failed; Continue since the failure may be just for some posts"
 	fi
+
+	if ! bash "$BASE_PATH/bin/sync-ftp-indexes.sh" "$hugoPublicFolderAbs"; then
+		echo "[ERROR] Failed to copy the WordPress PDF directory indexes"
+		exit 1
+	fi
 fi
 
 ensureRequiredFolder $hugoPublicFolderAbs
