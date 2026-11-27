@@ -151,6 +151,7 @@ ensureRequiredFolders
 protectedMp3FromDeletedRequiredInMarkdownFileNamePattern="\.\/(2019|202|203|204).{0,1}-"
 
 tmpPathPrefix=/mnt/hugo/tmp/
+pendingDeployFile="${tmpPathPrefix}/t5-deploy-pending"
 weeklyEmailStateFile="${WEEKLY_EMAIL_STATE_FILE:-${tmpPathPrefix}/t5-weekly-email.state}"
 ensureWeeklyHeartbeatEmail
 hugoExportedPath=${tmpPathPrefix}/wp-hugo-delta-processing
@@ -200,8 +201,11 @@ if [[ "$(shouldExecuteStep ${findAndReplace_base_step} update_repos )" = "true" 
 	# echo "[DEBUG] Skipped updateRepo $githubHugoThemePath"
 	updateRepo $githubHugoThemePath pull_only
 
-	# echo "[DEBUG] Skipped updateRepo $githubHugoPath"
-	updateRepo $githubHugoPath
+	if ! git -C "$githubHugoPath" -c submodule.recurse=false pull --ff-only origin main; then
+		unlock_file main_entry_sync
+		executeStepAllDone "error" "Unable to update the Hugo source checkout"
+		exit 1
+	fi
 fi
 
 findAndReplace_base_step=$((findAndReplace_base_step + 10))
@@ -236,24 +240,25 @@ if [[ "$(shouldExecuteStep ${findAndReplace_base_step} cleanup_hugo_export_path 
 	# 	echo "[WARN] Unable to update exporter submodule; continuing with current version"
 	# fi
 
-	echo "[INFO] Refresh ${wodrePressHugoExportPath} with exporter submodule"
-	if [[ -d "${wodrePressHugoExportPath}" ]]; then
-		rmSafe "${wodrePressHugoExportPath}" "wordpress-to-hugo-exporter"
+	if [[ -w "${wodrePressHugoExportPath%/*}" &&
+		( ! -d "$wodrePressHugoExportPath" || -w "$wodrePressHugoExportPath" ) ]]; then
+		echo "[INFO] Refresh ${wodrePressHugoExportPath} with exporter submodule"
+		if ! mkdir -p "$wodrePressHugoExportPath" ||
+			! rsync -a --delete --exclude='.git' "${exporterSource}/" "${wodrePressHugoExportPath}/"; then
+			unlock_file main_entry_sync
+			executeStepAllDone "error" "Unable to refresh the WordPress exporter"
+			exit 1
+		fi
+	else
+		echo "[INFO] Using the installed WordPress exporter at $wodrePressHugoExportPath"
 	fi
-	mkdir -p "${wodrePressHugoExportPath}"
-	rsync -a --exclude='.git/' "${exporterSource}/" "${wodrePressHugoExportPath}/"
 
 	echo "[INFO] Generating Markdown files from Wordpress "
-	cd ${wodrePressHugoExportPath}
-	pwd
-	
-	git config --global --add safe.directory ${wodrePressHugoExportPath}
-	
-
-	echo "git pull"
-	git remote -v
-
-	git pull
+	if ! cd "$wodrePressHugoExportPath" || [[ ! -r hugo-export-cli.php ]]; then
+		unlock_file main_entry_sync
+		executeStepAllDone "error" "Unable to read the installed WordPress exporter"
+		exit 1
+	fi
 
 	date1=$(date +%s)
 
@@ -296,6 +301,15 @@ if [[ "$(shouldExecuteStep ${findAndReplace_base_step} cleanup_hugo_export_path 
 		php_cmd+=(--incremental)
 	fi
 	incremental_no_change_exit_code=3 # Keep in sync with wordpress-to-hugo-exporter/hugo-export-cli.php
+	deployWasPending=0
+	if [[ -f "$pendingDeployFile" ]]; then
+		deployWasPending=1
+	fi
+	if ! touch "$pendingDeployFile"; then
+		unlock_file main_entry_sync
+		executeStepAllDone "error" "Unable to record the pending Hugo deployment"
+		exit 1
+	fi
 	"${php_cmd[@]}" &
 	php_pid=$!
 	echo "[INFO] hugo-export-cli.php started with PID ${php_pid}"
@@ -317,18 +331,23 @@ if [[ "$(shouldExecuteStep ${findAndReplace_base_step} cleanup_hugo_export_path 
 	fi
 
 	if [[ "${incrementalSyncEnabled}" -eq 1 && "${php_status}" -eq "${incremental_no_change_exit_code}" ]]; then
-		no_change_reason="Wordpress incremental export found no updates after the last sync marker; skipping remaining steps"
-		echo "[INFO] ${no_change_reason}"
-		unlock_file main_entry_sync
-		executeStepAllDone "success" "${no_change_reason}"
-		exit 0
-	fi
-
-	if [[ ${php_status} -ne 0 ]]; then
+		if [[ "$deployWasPending" -eq 0 ]]; then
+			rm -f "$pendingDeployFile"
+			no_change_reason="WordPress incremental export found no updates and no deployment is pending"
+			echo "[INFO] ${no_change_reason}"
+			unlock_file main_entry_sync
+			executeStepAllDone "success" "${no_change_reason}"
+			exit 0
+		fi
+		echo "[INFO] Retrying the pending deployment from the WordPress export cache"
+	elif [[ ${php_status} -ne 0 ]]; then
 		echo "[ERROR] hugo-export-cli.php exited with status ${php_status}"
 		sendSyncNotification \
 			"Hugo sync failed - hugo-export-cli.php exit ${php_status}" \
 			"hugo-export-cli.php exited with status ${php_status}. Inspect logs on the sync host for details."
+		unlock_file main_entry_sync
+		executeStepAllDone "error" "WordPress export failed with status ${php_status}"
+		exit "${php_status}"
 	else
 		sendSyncStartEmail "Wordpress export completed successfully"
 	fi
@@ -454,7 +473,11 @@ completion_reason="deploy.sh completed successfully"
 if [[ "$exit_code_deploy" != 0 ]];then
 	completion_status="error"
 	completion_reason="deploy.sh exited with code ${exit_code_deploy}"
+elif [[ ! "${HUGO_SYNC_DEPLOY_END_STEP:-}" =~ ^[0-9]+$ ]] ||
+	(( 10#${HUGO_SYNC_DEPLOY_END_STEP} >= 300 )); then
+	rm -f "$pendingDeployFile"
 fi
 
 unlock_file main_entry_sync
 executeStepAllDone "${completion_status}" "${completion_reason}" "$time_delta"
+exit "$exit_code_deploy"

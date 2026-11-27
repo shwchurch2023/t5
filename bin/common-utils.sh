@@ -738,6 +738,25 @@ addSubmodule(){
 }
 export addSubmodule
 
+preparePublicationRepo(){
+	cd "$BASE_PATH_COMMON" || return 1
+	if [[ ! -e "$publicFolderAbs/.git" ]]; then
+		useSSHKey "$publicGitUsername" || return 1
+		git submodule update --init -- "$publicFolder" || return 1
+	fi
+
+	cd "$publicFolderAbs" || return 1
+	useSSHKey "$publicGitUsername" || return 1
+	git fetch origin main || return 1
+	if git show-ref --verify --quiet refs/heads/main; then
+		git switch main || return 1
+	else
+		git switch --create main --track origin/main || return 1
+	fi
+	git merge --ff-only origin/main || return 1
+	printf '%s\n' "$publicFolder" >> "$submodule_used_path"
+}
+
 waitGitComplete(){
 	while [[ !  -z "$(ps aux |  grep git | grep -v sync | grep -v grep | grep -v github)"  ]];do
 		echo "$(date): Git is running"
@@ -871,25 +890,26 @@ export applyManualDistributionMapping
 commitEssential(){
 	local END=${1:-"$(date +'%Y')"}
 	local MONTH=${2:-"$(date +"%m")"}
-	local listing
+	local path
 
 	echo "[$0] Start: ${END}/${MONTH}"
-	cd $publicFolderAbs
-	gitCommitByBulk "${END}/${MONTH}" $publicGitUsername
-	gitCommitByBulk "wp-content/uploads/${END}/${MONTH}" $publicGitUsername
-	gitCommitByBulk "index.html" $publicGitUsername "true"
-	for listing in wp-content/uploads/ftp/{ejournal,xinghua}/index.html; do
-		if [[ -f "$listing" && -n "$(git status --porcelain -- "$listing")" ]]; then
-			gitCommitByBulk "$listing" "$publicGitUsername"
+	cd "$publicFolderAbs" || return 1
+	[[ "$(git symbolic-ref --quiet --short HEAD)" == main && -f index.html ]] || return 1
+	for path in "${END}/${MONTH}" "wp-content/uploads/${END}/${MONTH}" \
+		index.html 404.html feed.xml sitemap.xml categories posts \
+		wp-content/uploads/ftp/{ejournal,xinghua}/index.html \
+		js ts img images scss; do
+		if [[ -e "$path" ]]; then
+			git add -A -- "$path" || return 1
 		fi
 	done
-	gitCommitByBulk "404.html" $publicGitUsername "true"
-	gitCommitByBulk "feed.xml" $publicGitUsername
-	gitCommitByBulk "js" $publicGitUsername
-	gitCommitByBulk "ts" $publicGitUsername
-	gitCommitByBulk "img" $publicGitUsername
-	gitCommitByBulk "images" $publicGitUsername
-	gitCommitByBulk "scss" $publicGitUsername
+
+	gitSetUser
+	if ! git diff --cached --quiet; then
+		git commit -m "Publish Hugo updates for ${END}/${MONTH}" || return 1
+	fi
+	useSSHKey "$publicGitUsername" || return 1
+	git push origin HEAD:refs/heads/main || return 1
 
 	echo "[$0] Done: ${END}/${MONTH}"
 }
@@ -905,8 +925,9 @@ commitEssentialAndUpdateManualStart(){
 
 	applyDistributionMapping "${commitEssentialAndUpdateManualStart_findAndReplace_base_step}" "${END}/${MONTH}"
 	applyManualDistributionMapping "${commitEssentialAndUpdateManualStart_findAndReplace_base_step}" "${END}/${MONTH}"
-	commitEssential
+	commitEssential || return 1
 	syncForkInMirrorGithubAccounts
+	return 0
 }
 export commitEssentialAndUpdateManualStart
 

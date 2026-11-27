@@ -41,9 +41,9 @@ echo "[INFO] hugo minify for t5/content to t5/$publicFolder"
 findAndReplace_base_step=$((findAndReplace_base_step + 10))
 stopDeployIfRequested "hugoBuild"
 if [[ "$(shouldExecuteStep ${findAndReplace_base_step} hugoBuild)" = "true" ]];then
-	hugoBuild
-	if [[ "$?" != "0" ]];then
-		echo "[WARN] Hugo Build failed; Continue since the failure may be just for some posts"
+	if ! hugoBuild; then
+		echo "[ERROR] Hugo build failed"
+		exit 1
 	fi
 
 	if ! bash "$BASE_PATH/bin/sync-ftp-indexes.sh" "$hugoPublicFolderAbs"; then
@@ -62,10 +62,11 @@ findAndReplace_base_step=$((findAndReplace_base_step + 10))
 stopDeployIfRequested "clean_public_folder"
 if [[ "$(shouldExecuteStep ${findAndReplace_base_step} clean_public_folder)" = "true" ]];then
 	
-	addSubmodule $publicGitUsername $publicFolder
-	ensureRequiredFolder $publicFolderAbs
-
-	cd $publicFolderAbs
+	if ! preparePublicationRepo; then
+		echo "[ERROR] Unable to prepare the GitHub Pages checkout"
+		exit 1
+	fi
+	cd "$publicFolderAbs" || exit 1
 	rmSafe "./*" "github.io"
 	if [[ -f "${publicFolderIndexHtml}" ]];then
 		echo "[ERROR] $publicFolderIndexHtml should be cleared"
@@ -110,7 +111,7 @@ findAndReplace_base_step=290
 stopDeployIfRequested "commitEssentialAndUpdateManualStart"
 
 # commitEssentialAndUpdateManualStart $findAndReplace_base_step
-commitEssentialAndUpdateManualStart
+commitEssentialAndUpdateManualStart || exit 1
 
 findAndReplace_base_step=300
 stopDeployIfRequested "post_commitEssential"
@@ -190,7 +191,7 @@ fi
 findAndReplace_base_step=$((findAndReplace_base_step + 2))
 stopDeployIfRequested "commitEssentialAndUpdateManualStart_2"
 # commitEssentialAndUpdateManualStart $findAndReplace_base_step
-commitEssentialAndUpdateManualStart 
+commitEssentialAndUpdateManualStart || exit 1
 
 findAndReplace_base_step=$((findAndReplace_base_step + 10))
 stopDeployIfRequested "sync_fork_mirrors_wait"
@@ -245,7 +246,7 @@ if [[ -z "${error_on_deploy_uploads}" ]];then
 	if [[ "$(shouldExecuteStep ${findAndReplace_base_step} commit_all_rest)" = "true" ]];then
 		git add .
 		git commit -m "Commit all the rest"
-		git push --set-upstream origin main  --force
+		git push origin HEAD:refs/heads/main || exit 1
 
 		echo "The site is updated"
 		echo "Wait for 60 seconds before notifying the forked sites to update"
