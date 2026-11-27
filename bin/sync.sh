@@ -145,8 +145,6 @@ date
 
 cd $BASE_PATH
 
-ensureRequiredFolders
-
 #protectedMp3FromDeletedRequiredInMarkdownFileNamePattern=2019
 protectedMp3FromDeletedRequiredInMarkdownFileNamePattern="\.\/(2019|202|203|204).{0,1}-"
 
@@ -197,13 +195,15 @@ findAndReplace_base_step=40
 stopSyncIfRequested "update_repos"
 
 if [[ "$(shouldExecuteStep ${findAndReplace_base_step} update_repos )" = "true" ]];then
-	killLongRunningGit
-	# echo "[DEBUG] Skipped updateRepo $githubHugoThemePath"
-	updateRepo $githubHugoThemePath pull_only
-
 	if ! git -C "$githubHugoPath" -c submodule.recurse=false pull --ff-only origin main; then
 		unlock_file main_entry_sync
 		executeStepAllDone "error" "Unable to update the Hugo source checkout"
+		exit 1
+	fi
+	if ! git -C "$githubHugoPath" submodule update --init --recursive -- \
+		"${githubHugoThemePath#"${githubHugoPath}"}" wordpress-to-hugo-exporter; then
+		unlock_file main_entry_sync
+		executeStepAllDone "error" "Unable to update the Hugo build dependencies"
 		exit 1
 	fi
 fi
