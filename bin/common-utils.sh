@@ -462,16 +462,15 @@ gitSetUser(){
 export gitSetUser
 
 rmSafe() {
-	dir=$1
-	expectPathPart=$2
-	onlyWarning=$3
-	getRealPath=$(realpath $dir)
-	echo "[INFO] rmSafe $getRealPath (arg: ${1})"
-	if [[ ! -z "$dir" && "$getRealPath" =~ "$expectPathPart" ]]; then
-		realpath $dir | xargs rm -rf
+	local path=${1%/} expected=$2 only_warning=$3 resolved
+	if [[ -n "$path" && -n "$expected" ]] &&
+		resolved=$(realpath -- "$path") &&
+		[[ "$resolved" != / && "$resolved" == *"$expected"* ]]; then
+		echo "[INFO] Removing $path"
+		rm -rf -- "$path"
 	else
-		echo "[ERROR][rmSafe] $dir is a dangerous path that couldn't be rm -rf "
-		if [[ -z "$onlyWarning" ]]; then
+		echo "[ERROR] Refusing to remove $path"
+		if [[ -z "$only_warning" ]]; then
 			exit 1
 		fi
 	fi
@@ -690,63 +689,22 @@ helpCleanSubmodules(){
 }
 export helpCleanSubmodules
 
-addSubmodule(){
-	githubUserName=$1
-	repoName=$2
-	
-	submoduleUrl=git@github.com:${githubUserName}/${repoName}.git
-
-	echo "[$0] Usage: addSubmodule shwchurch2024media shwchurch2024media.github.io"
-
-	cd $BASE_PATH_COMMON
-	pwd
-	useSSHKey $githubUserName
-	git submodule add -f $submoduleUrl
-	echo "${repoName}" >> $submodule_used_path
-	cd $repoName
-	# try to init new main
-
-	if [[ ! -f "README.md" ]];then
-		echo "Init repo ${githubUserName}.github.io with README.md and main branch"
-		git fetch origin
-		git checkout -b main origin/main
-		echo "# ${githubUserName}.github.io" >> README.md
-		git reset .
-		git add README.md
-		git commit -m "first commit"
-		git branch -M main
-		git push -u origin main
-	fi
-
-	git checkout -b new_tmp
-	git checkout new_tmp
-	git branch -D main
-	# git branch -m master main
-	git fetch origin
-	git branch -u origin/main main
-	git remote set-head origin -a
-	git checkout -b main origin/main
-	git branch -D new_tmp
-	cd $BASE_PATH_COMMON
-	useSSHKey $deployGitUsername
-	git add .
-	git commit -m "added submodule $submoduleUrl"
-	cat .gitmodules
-	git pull origin main
-	git push origin main 
-
-}
-export addSubmodule
-
 preparePublicationRepo(){
+	local folder=${1:-$publicFolder}
+	local username=${2:-$publicGitUsername}
+	local checkout="$BASE_PATH_COMMON/$folder"
+	local repo_root
+
 	cd "$BASE_PATH_COMMON" || return 1
-	if [[ ! -e "$publicFolderAbs/.git" ]]; then
-		useSSHKey "$publicGitUsername" || return 1
-		git submodule update --init -- "$publicFolder" || return 1
+	if [[ ! -e "$checkout/.git" ]]; then
+		useSSHKey "$username" || return 1
+		git submodule update --init -- "$folder" || return 1
 	fi
 
-	cd "$publicFolderAbs" || return 1
-	useSSHKey "$publicGitUsername" || return 1
+	cd "$checkout" || return 1
+	repo_root=$(git rev-parse --show-toplevel) || return 1
+	[[ "$repo_root" == "$checkout" ]] || return 1
+	useSSHKey "$username" || return 1
 	git fetch origin main || return 1
 	if git show-ref --verify --quiet refs/heads/main; then
 		git switch main || return 1
@@ -754,76 +712,39 @@ preparePublicationRepo(){
 		git switch --create main --track origin/main || return 1
 	fi
 	git merge --ff-only origin/main || return 1
-	printf '%s\n' "$publicFolder" >> "$submodule_used_path"
+	printf '%s\n' "$folder" >> "$submodule_used_path"
 }
-
-waitGitComplete(){
-	while [[ !  -z "$(ps aux |  grep git | grep -v sync | grep -v grep | grep -v github)"  ]];do
-		echo "$(date): Git is running"
-		sleep 10	
-	done
-}
-export waitGitComplete
-
 
 gitCommitByBulk(){
-	#waitGitComplete
-    dir=$1
-	gitUsername=$2
-	isExitOnUnpresentPath=$3
+	local path=$1 username=$2 batch_size=${bulkSize:-400}
+	local changes
+	local -a batch
 
-	if [[ ! -z "$isExitOnUnpresentPath" && ! -f "$dir" && ! -d  "$dir" ]];then
-		echo "[WARN][gitCommitByBulk] dir $dir must be present; skipped"
+	[[ -n "$username" && "$batch_size" =~ ^[1-9][0-9]*$ ]] || return 1
+	[[ "$(git symbolic-ref --quiet --short HEAD)" == main ]] || return 1
+	gitSetUser || return 1
+	useSSHKey "$username" || return 1
+
+	# Git emits paths relative to this checkout, including tracked deletions.
+	# Snapshot the candidates so ignored files or staging errors cannot spin.
+	changes=$(mktemp) || return 1
+	if ! git ls-files -z -dmo --deduplicate --exclude-standard -- "$path" > "$changes"; then
+		rm -f -- "$changes"
 		return 1
 	fi
-
-
-	if [[ -z "$gitUsername" ]];then
-		echo "[ERROR]{gitCommitByBulk} Must offer gitUsername"
-		return
-	fi
-
-	if [[ -z "$bulkSize" ]]; then
-		bulkSize=400
-	fi
-
-	gitSetUser
-
-	echo "[INFO][gitCommitByBulk] Process $dir"
-	pwd
-	countLines=$(git ls-files -dmo ${dir} | grep -v '/sed' | head -n ${bulkSize} | wc -l)
-	echo "[INFO] Start git push at dir $dir at bulk $bulkSize"
-	# git ls-files -dmo ${dir} | head -n ${bulkSize}
-	#rm -rf .git/index.lock
-	#rm -rf .git/index
-	while [[ "${countLines}" != "0"  ]]
-	do
-		#waitGitComplete
-		git ls-files -dmo "${dir}" | grep -v '/sed' | head -n ${bulkSize} | xargs -t -I {} echo -e '{}' | xargs -I{} git add "{}"
-		finaMsg="[Bulk] ${msg} - Added ${dir}@${countLines} files"
-		echo "$finaMsg"
-		useSSHKey $gitUsername
-		git commit -m "$finaMsg"
-		useSSHKey $gitUsername
-		git push --set-upstream origin main  --force
-		countLines=$(git ls-files -dmo "${dir}" | grep -v '/sed' | head -n ${bulkSize} | wc -l)
-	done
-	git add "${dir}"
-	useSSHKey $gitUsername
-	git commit -m "[INFO] last capture all of dir $dir, ${msg}"
-	useSSHKey $gitUsername
-	git push --set-upstream origin main --force
+	while mapfile -d '' -t -n "$batch_size" batch && (( ${#batch[@]} > 0 )); do
+		if ! git --literal-pathspecs add -A -- "${batch[@]}" ||
+			{ ! git diff --cached --quiet && ! git commit -m "[Bulk] ${msg:+$msg - }Update $path"; } ||
+			! git push origin HEAD:refs/heads/main; then
+			rm -f -- "$changes"
+			return 1
+		fi
+	done < "$changes"
+	rm -f -- "$changes"
+	# Retry a previously committed batch even when there are no new files.
+	git push origin HEAD:refs/heads/main
 }
 export gitCommitByBulk
-
-waitGitComplete(){
-	while [[ !  -z "$(ps aux |  grep git | grep -v sync | grep -v grep | grep -v github)"  ]];do
-		echo "$(date): Git is running"
-		sleep 10	
-	done
-}
-
-export waitGitComplete
 
 rangeGitAddPush(){
 	pathPrefix=$1

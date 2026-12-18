@@ -25,7 +25,7 @@ toGitRepoName=${toGitUsername}.github.io
 
 echo "[INFO] Start moving uploads from $startYear to $endYear from $publicFolder to $toGitRepoName"
 
-addSubmodule $toGitUsername $toGitRepoName
+preparePublicationRepo "$toGitRepoName" "$toGitUsername" || exit 1
 
 isSplitExecute=''
 
@@ -38,7 +38,7 @@ splitFiles(){
 	if [[ ! -d "$sourcePath" ]]; then
 
 		echo "[INFO] $sourcePath is not found, skip. "
-		continue
+		return 0
 	fi
 
 	local targetFolder=$BASE_PATH/${toGitRepoName}
@@ -46,12 +46,12 @@ splitFiles(){
 	echo "[INFO] Split file at path $sourcePath  to $targetPath "
 	cd $BASE_PATH
 
-	rmSafe "$targetPath" "github.io" "1"
-	mkdir -p $targetPath
+	rmSafe "$targetPath" "github.io" "1" || return 1
+	mkdir -p "$targetPath" || return 1
 	
-	cd $sourcePath/
-	mv * $targetPath
-	cd -
+	cd "$sourcePath" || return 1
+	find . -mindepth 1 -maxdepth 1 ! -name '.*' -exec mv -t "$targetPath" -- {} + || return 1
+	cd - || return 1
 
 	dir=$(echo "$dir" | sed  "s#/mnt/hugo/github/t5/shwchurch.*.github.io/##g")
 	local mapping=(
@@ -74,20 +74,18 @@ splitFiles(){
 	# find . -type f -name "*.html" -exec sed -i   {} \;
 	# find . -type f -name "*.html" -exec sed -i   {} \;
 	
-	cd $targetFolder
-	local CURR_YEAR=$(date +'%Y')
-	# MONTH=$(date +"%m")
-
-	rsync -a --exclude='.git/' \
-		${publicFolderAbs}/index.html \
-		${publicFolderAbs}/404.html \
-		${publicFolderAbs}/config.yaml \
-		${publicFolderAbs}/images \
-		${publicFolderAbs}/js \
-		${publicFolderAbs}/scss \
-		./
-	# cp -r ${publicFolderAbs}/${CURR_YEAR}/${MONTH}  ${publicFolderAbs}/wp-content/uploads/${CURR_YEAR}/${MONTH} ./
-	gitCommitByBulk $dir $toGitUsername
+	cd "$targetFolder" || return 1
+	local asset
+	local -a shared_assets=()
+	for asset in index.html 404.html config.yaml images js scss; do
+		if [[ -e "$publicFolderAbs/$asset" ]]; then
+			shared_assets+=("$publicFolderAbs/$asset")
+		fi
+	done
+	if (( ${#shared_assets[@]} > 0 )); then
+		rsync -a --exclude='.git/' "${shared_assets[@]}" ./ || return 1
+	fi
+	gitCommitByBulk "$dir" "$toGitUsername" || return 1
 	isSplitExecute='1'
 }
 
@@ -100,7 +98,7 @@ do
 	#git reset "$i/"
 	findAndReplace_base_step=$((findAndReplace_base_step + 2))
 	if [[ "$(shouldExecuteStep ${findAndReplace_base_step} DeploySplitFiles_wp-content_uploads_$i)" = "true" ]];then
-		splitFiles "wp-content/uploads/$i"
+		splitFiles "wp-content/uploads/$i" || exit 1
 	else
 		isSplitExecute=1
 	fi

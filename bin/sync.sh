@@ -413,7 +413,12 @@ if [[ "$(shouldExecuteStep ${findAndReplace_base_step} copy_content)" = "true" ]
 	echo "[INFO] Copy all contents into Hugo folder for publishing"
 
 
-	rmSafe "${githubHugoPath}/content/*" "t5"
+	if ! mkdir -p "${githubHugoPath}/content" ||
+		! find "${githubHugoPath}/content/" -mindepth 1 -maxdepth 1 ! -name '.*' -exec rm -rf -- {} +; then
+		unlock_file main_entry_sync
+		executeStepAllDone "error" "Unable to clear the generated Hugo content"
+		exit 1
+	fi
 	if [[ ! -z "${hugoExportedPath}" && -d "${hugoExportedPath}"  ]];then
 		#cp -nr ${hugoExportedPath}/* ${githubHugoPath}/content/
 		cd ${hugoExportedPath}
@@ -454,7 +459,7 @@ done
 # cd ${githubHugoPath}/content/wp-content/uploads/
 # curl https://apkpure.com/signal-private-messenger/org.thoughtcrime.securesms/download?from=details  | sed -n 's/.*download_link.*href\=\"\(.*\)\".*/\1/p' | xargs curl -o signal.latest.apk -L 
 
-cd ${githubHugoPath}/bin/
+cd "${githubHugoPath}/bin/" || exit 1
 echo "[INFO] Deploy and publish to github pages"
 
 

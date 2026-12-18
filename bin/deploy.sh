@@ -67,7 +67,7 @@ if [[ "$(shouldExecuteStep ${findAndReplace_base_step} clean_public_folder)" = "
 		exit 1
 	fi
 	cd "$publicFolderAbs" || exit 1
-	rmSafe "./*" "github.io"
+	find . -mindepth 1 -maxdepth 1 ! -name '.*' -exec rm -rf -- {} + || exit 1
 	if [[ -f "${publicFolderIndexHtml}" ]];then
 		echo "[ERROR] $publicFolderIndexHtml should be cleared"
 		exit 1
@@ -89,7 +89,7 @@ if [[ "$(shouldExecuteStep ${findAndReplace_base_step} moving_hugo_to_public_fol
 
 fi
 
-cd $publicFolderAbs
+cd "$publicFolderAbs" || exit 1
 echo "Content of [$publicFolderAbs]"
 ls
 
@@ -174,6 +174,11 @@ if [[ "$?" != "0" ]];then
 fi
 
 
+if [[ -n "$error_on_deploy_uploads" ]]; then
+	echo "[ERROR] Upload publication failed: $error_on_deploy_uploads"
+	exit 1
+fi
+
 findAndReplace_base_step=8000
 stopDeployIfRequested "publish_to_github"
 
@@ -199,63 +204,50 @@ stopDeployIfRequested "sync_fork_mirrors_wait"
 # 	syncForkInMirrorGithubAccounts
 # fi
 
-#waitGitComplete
 echo "[INFO] Wait for GH Pages building pipeline"
 sleep 120
 echo "[INFO] Done waiting for GH Pages building pipeline"
 for i in $(seq $START $END)
 do
-	#waitGitComplete
-	#git reset "$i/"
+		#git reset "$i/"
 
 	findAndReplace_base_step=$((findAndReplace_base_step + 2))
 	stopDeployIfRequested "commit_folder_$i"
 	if [[ "$(shouldExecuteStep ${findAndReplace_base_step} commit_folder_$i )" = "true" ]];then
-		gitCommitByBulk "$i/" $publicGitUsername
+		gitCommitByBulk "$i/" "$publicGitUsername" || exit 1
 	fi
 done
 
-#waitGitComplete
-cd $publicFolderAbs
+cd "$publicFolderAbs" || exit 1
 findAndReplace_base_step=$((findAndReplace_base_step + 10))
 stopDeployIfRequested "commit_categories_wp_content"
 if [[ "$(shouldExecuteStep ${findAndReplace_base_step} commit_categories_wp_content )" = "true" ]];then
-	gitCommitByBulk "categories" $publicGitUsername
-	if [[ -z "${error_on_deploy_uploads}" ]];then
-		gitCommitByBulk "wp-content" $publicGitUsername
-	else
-		echo "Skipped on committing [wp-content] to $publicGitUsername as previous error found [${error_on_deploy_uploads}]"
-		
-	fi
+	gitCommitByBulk "categories" "$publicGitUsername" || exit 1
+	gitCommitByBulk "wp-content" "$publicGitUsername" || exit 1
 fi
 
 findAndReplace_base_step=$((findAndReplace_base_step + 10))
 stopDeployIfRequested "commit_pages_posts"
 if [[ "$(shouldExecuteStep ${findAndReplace_base_step} commit_pages_posts)" = "true" ]];then
-	gitCommitByBulk "page" $publicGitUsername
-	gitCommitByBulk "posts/page" $publicGitUsername
+	gitCommitByBulk "page" "$publicGitUsername" || exit 1
+	gitCommitByBulk "posts/page" "$publicGitUsername" || exit 1
 fi
 # rangeGitAddPush page 1 10 $publicGitUsername 
 # rangeGitAddPush "posts/page" 1 10 $publicGitUsername 
 
-waitGitComplete
-cd $publicFolderAbs
+cd "$publicFolderAbs" || exit 1
 findAndReplace_base_step=$((findAndReplace_base_step + 10))
 stopDeployIfRequested "commit_all_rest"
-if [[ -z "${error_on_deploy_uploads}" ]];then
-	if [[ "$(shouldExecuteStep ${findAndReplace_base_step} commit_all_rest)" = "true" ]];then
-		git add .
-		git commit -m "Commit all the rest"
-		git push origin HEAD:refs/heads/main || exit 1
-
-		echo "The site is updated"
-		echo "Wait for 60 seconds before notifying the forked sites to update"
-		sleep 60
+if [[ "$(shouldExecuteStep ${findAndReplace_base_step} commit_all_rest)" = "true" ]];then
+	git add -A || exit 1
+	if ! git diff --cached --quiet; then
+		git commit -m "Commit all the rest" || exit 1
 	fi
-else
+	git push origin HEAD:refs/heads/main || exit 1
 
-	echo "Skipped on committing [all the rest] to $publicGitUsername as previous error found [${error_on_deploy_uploads}]"
-		
+	echo "The site is updated"
+	echo "Wait for 60 seconds before notifying the forked sites to update"
+	sleep 60
 fi
 
 findAndReplace_base_step=$((findAndReplace_base_step + 10))
