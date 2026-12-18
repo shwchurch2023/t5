@@ -499,13 +499,13 @@ export addNewGithubAccountAsMirror
 syncForkInMirrorGithubAccounts(){
 	echo "[$0] Syncking all forked github actions added via [[ addNewGithubAccountAsMirror GITHUB_USERNAME GITHUB_TOKEN ]]"
 
-	file=$mirrorPublicGithubTokenList
+	local file=$mirrorPublicGithubTokenList
+	local line username token repo branch
+	[[ -r "$file" ]] || return 0
 
-	cd $BASH_PATH
 	while IFS= read line
 	do
 		if [[ ! -z "$line" ]];then
-			echo "$line"
 			
 			# credentials=(${(s/:/)line})
 			IFS=: read -r username token <<< "$line"

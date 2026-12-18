@@ -210,6 +210,7 @@ stopDeployIfRequested "sync_fork_mirrors_wait"
 echo "[INFO] Wait for GH Pages building pipeline"
 sleep 120
 echo "[INFO] Done waiting for GH Pages building pipeline"
+cd "$publicFolderAbs" || exit 1
 for i in $(seq $START $END)
 do
 		#git reset "$i/"
@@ -259,6 +260,7 @@ if [[ "$(shouldExecuteStep ${findAndReplace_base_step} sync_fork_mirrors_2)" = "
 	syncForkInMirrorGithubAccounts
 fi
 
+cd "$BASE_PATH" || exit 1
 helpCleanSubmodules
 
 executeStepAllDone
