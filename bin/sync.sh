@@ -363,7 +363,12 @@ if [[ "$(shouldExecuteStep ${findAndReplace_base_step} cleanup_hugo_export_path 
 	fi
 	rmSafe "${hugoExportedPath}" "wp-hugo-delta-processing"
 	mkdir -p "${hugoExportedPath}"
-	if ! rsync -a --exclude='.git/' "${exportedFolder}/" "${hugoExportedPath}/"; then
+	# Share immutable assets with the export cache. The build rewrites Markdown
+	# in place, so those files need independent copies.
+	if ! rsync -a --exclude='.git/' --exclude='*.md' \
+		--link-dest="${tmpPathPrefix}${exportedFolder}" "${exportedFolder}/" "${hugoExportedPath}/" ||
+		! rsync -a --exclude='.git/' --include='*/' --include='*.md' --exclude='*' \
+		"${exportedFolder}/" "${hugoExportedPath}/"; then
 		echo "[ERROR] Failed to copy exported files from ${exportedFolder} to ${hugoExportedPath}"
 		unlock_file main_entry_sync
 		executeStepAllDone "error" "Failed to copy exported files from ${exportedFolder} to ${hugoExportedPath}"
@@ -413,20 +418,16 @@ if [[ "$(shouldExecuteStep ${findAndReplace_base_step} copy_content)" = "true" ]
 	echo "[INFO] Copy all contents into Hugo folder for publishing"
 
 
-	if ! mkdir -p "${githubHugoPath}/content" ||
-		! find "${githubHugoPath}/content/" -mindepth 1 -maxdepth 1 ! -name '.*' -exec rm -rf -- {} +; then
+	content_dir="${githubHugoPath}/content"
+	if [[ -L "$content_dir" ]] ||
+		! mkdir -p "$content_dir" ||
+		! find "$content_dir" -mindepth 1 -maxdepth 1 ! -name '.*' -exec rm -rf -- {} + ||
+		! rsync -a --exclude='.git/' --link-dest="$hugoExportedPath" "$hugoExportedPath/" "$content_dir/"; then
 		unlock_file main_entry_sync
-		executeStepAllDone "error" "Unable to clear the generated Hugo content"
+		executeStepAllDone "error" "Unable to populate the generated Hugo content"
 		exit 1
 	fi
-	if [[ ! -z "${hugoExportedPath}" && -d "${hugoExportedPath}"  ]];then
-		#cp -nr ${hugoExportedPath}/* ${githubHugoPath}/content/
-		cd ${hugoExportedPath}
-		pwd
-		ls
-		rsync -a --exclude='.git/' ./ "${githubHugoPath}/content/"
-		cd -
-	fi
+	rmSafe "$hugoExportedPath" "wp-hugo-delta-processing" || exit 1
 
 fi
 date
