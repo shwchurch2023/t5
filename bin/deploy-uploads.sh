@@ -85,7 +85,7 @@ splitFiles(){
 	if (( ${#shared_assets[@]} > 0 )); then
 		rsync -a --exclude='.git/' "${shared_assets[@]}" ./ || return 1
 	fi
-	gitCommitByBulk "$dir" "$toGitUsername" || return 1
+	gitCommitByBulk "$dir" "$toGitUsername" true || return 1
 	isSplitExecute='1'
 }
 

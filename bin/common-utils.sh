@@ -437,7 +437,12 @@ hugoBuild() {
 	
 	echo "You also need to install snap, golang and dart-scss by [installHugoDependencies] "
 
-	npx ts-node typescript/commander.ts wpHugoExporterAfterAllProcessor --path $BASE_PATH_COMMON/content
+	if [[ ! -x node_modules/.bin/ts-node ]] ||
+		! node -e "require.resolve('@commander-js/extra-typings')" >/dev/null 2>&1; then
+		npm install --include=dev --ignore-scripts --no-package-lock --no-audit --no-fund || return 1
+	fi
+	./node_modules/.bin/ts-node typescript/commander.ts wpHugoExporterAfterAllProcessor \
+		--path "$BASE_PATH_COMMON/content" || return 1
 	
 	/mnt/hugo/hugo --minify # if using a theme, replace with `hugo -t <YOURTHEME>`
 	local exit_code_hugo_build=$?
@@ -717,8 +722,8 @@ preparePublicationRepo(){
 
 gitCommitByBulk(){
 	local path=$1 username=$2 batch_size=${bulkSize:-400}
-	local changes
-	local -a batch
+	local keep_missing=${3:-false} changes file
+	local -a batch existing
 
 	[[ -n "$username" && "$batch_size" =~ ^[1-9][0-9]*$ ]] || return 1
 	[[ "$(git symbolic-ref --quiet --short HEAD)" == main ]] || return 1
@@ -733,6 +738,17 @@ gitCommitByBulk(){
 		return 1
 	fi
 	while mapfile -d '' -t -n "$batch_size" batch && (( ${#batch[@]} > 0 )); do
+		if [[ "$keep_missing" == true ]]; then
+			# An export may omit older media that still belongs on the archive.
+			existing=()
+			for file in "${batch[@]}"; do
+				if [[ -e "$file" || -L "$file" ]]; then
+					existing+=("$file")
+				fi
+			done
+			(( ${#existing[@]} > 0 )) || continue
+			batch=("${existing[@]}")
+		fi
 		if ! git --literal-pathspecs add -A -- "${batch[@]}" ||
 			{ ! git diff --cached --quiet && ! git commit -m "[Bulk] ${msg:+$msg - }Update $path"; } ||
 			! git push origin HEAD:refs/heads/main; then
