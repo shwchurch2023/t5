@@ -80,8 +80,11 @@ cd $BASE_PATH
 findAndReplace_base_step=$((findAndReplace_base_step + 10))
 stopDeployIfRequested "moving_hugo_to_public_folder"
 if [[ "$(shouldExecuteStep ${findAndReplace_base_step} moving_hugo_to_public_folder)" = "true" ]];then
-	mv -v -f $hugoPublicFolderAbs/* $publicFolderAbs/
-	if [[ "$?" != "0" || ! -f "${publicFolderIndexHtml}" ]];then
+	# Keep byte-identical media linked to the content tree so the previous
+	# publication does not consume the space Hugo needs for its next build.
+	if ! rsync -a --no-times --omit-dir-times --checksum --remove-source-files \
+		--exclude='/.*' --link-dest="$BASE_PATH/content" "$hugoPublicFolderAbs/" "$publicFolderAbs/" ||
+		[[ ! -f "$publicFolderIndexHtml" ]]; then
 		echo "[ERROR] Failed on moving files in $hugoPublicFolderAbs to $publicFolderAbs/; Exit 1"
 		ls $publicFolderAbs
 		exit 1
