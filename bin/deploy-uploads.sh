@@ -86,6 +86,9 @@ splitFiles(){
 		rsync -a --exclude='.git/' "${shared_assets[@]}" ./ || return 1
 	fi
 	gitCommitByBulk "$dir" "$toGitUsername" true || return 1
+	if [[ "$(git config --bool core.sparseCheckout)" == true ]]; then
+		git sparse-checkout reapply || return 1
+	fi
 	isSplitExecute='1'
 }
 

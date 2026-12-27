@@ -723,12 +723,16 @@ preparePublicationRepo(){
 gitCommitByBulk(){
 	local path=$1 username=$2 batch_size=${bulkSize:-400}
 	local keep_missing=${3:-false} changes file
-	local -a batch existing
+	local -a batch existing add_options=(-A)
 
 	[[ -n "$username" && "$batch_size" =~ ^[1-9][0-9]*$ ]] || return 1
 	[[ "$(git symbolic-ref --quiet --short HEAD)" == main ]] || return 1
 	gitSetUser || return 1
 	useSSHKey "$username" || return 1
+	if [[ "$keep_missing" == true && "$(git config --bool core.sparseCheckout)" == true ]]; then
+		# A new export can add files in a year normally kept out of this checkout.
+		add_options+=(--sparse)
+	fi
 
 	# Git emits paths relative to this checkout, including tracked deletions.
 	# Snapshot the candidates so ignored files or staging errors cannot spin.
@@ -749,7 +753,7 @@ gitCommitByBulk(){
 			(( ${#existing[@]} > 0 )) || continue
 			batch=("${existing[@]}")
 		fi
-		if ! git --literal-pathspecs add -A -- "${batch[@]}" ||
+		if ! git --literal-pathspecs add "${add_options[@]}" -- "${batch[@]}" ||
 			{ ! git diff --cached --quiet && ! git commit -m "[Bulk] ${msg:+$msg - }Update $path"; } ||
 			! git push origin HEAD:refs/heads/main; then
 			rm -f -- "$changes"

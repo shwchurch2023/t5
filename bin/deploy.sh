@@ -41,6 +41,18 @@ echo "[INFO] hugo minify for t5/content to t5/$publicFolder"
 findAndReplace_base_step=$((findAndReplace_base_step + 10))
 stopDeployIfRequested "hugoBuild"
 if [[ "$(shouldExecuteStep ${findAndReplace_base_step} hugoBuild)" = "true" ]];then
+	# A failed render can leave gigabytes of generated files. Clear only
+	# the untracked build output before rendering a fresh copy.
+	tracked_output=$(git -C "$BASE_PATH" ls-files -- public) || exit 1
+	if [[ -L "$hugoPublicFolderAbs" || -e "$hugoPublicFolderAbs/.git" || -n "$tracked_output" ]]; then
+		echo "[ERROR] Hugo output path is not a disposable build directory"
+		exit 1
+	fi
+	if [[ -d "$hugoPublicFolderAbs" ]] &&
+		! find "$hugoPublicFolderAbs" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; then
+		echo "[ERROR] Could not clear the previous Hugo build output"
+		exit 1
+	fi
 	if ! hugoBuild; then
 		echo "[ERROR] Hugo build failed"
 		exit 1
